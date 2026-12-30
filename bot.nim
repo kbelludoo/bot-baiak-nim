@@ -1,4 +1,4 @@
-import std/[asyncdispatch, json, random, strutils]
+import std/[asyncdispatch, json, monotimes, random, strutils]
 import types, catalog, fingerprint, autoconfig, colyseus, trpc, extras
 import mini_ia
 
@@ -19,6 +19,7 @@ type
     deathCount*: int
     character*: CharacterInfo
     allCharacters*: seq[CharacterInfo]
+    contasAtivas*: int  ## contas no processo (medida da mini IA)
 
 proc newBotInstance*(config: AccountConfig): BotInstance =
   new(result)
@@ -35,6 +36,7 @@ proc newBotInstance*(config: AccountConfig): BotInstance =
   result.turnstileToken = ""
   result.deathCount = 0
   result.allCharacters = @[]
+  result.contasAtivas = 1
   result.trpc = newTRPCClient(config.credentials.token, config.credentials.origin, config.settings.bindIp)
 
 proc syncPartyConfig*(self: BotInstance) {.async.} =
@@ -144,6 +146,16 @@ proc runLoop*(self: BotInstance) {.async.} =
 
   var loopCounter: int64 = 0
 
+  # Mini IA deste programa ajusta a verificacao no descanso (sem
+  # dados: 10s, como antes) e aprende com o resultado real do
+  # ciclo seguinte: bom quando a sala continua conectada e aceita
+  # o envio, ruim quando a sala caiu ou o envio falhou. Medidas
+  # reais: erros/sincronizacoes recentes e latencia do envio.
+  var cicloIa = novoCicloAprendizadoBaiak()
+  var errosRecentes = 0
+  var sincronizacoesOk = 0
+  var latenciaEnvioMs = 0.0
+
   while self.running:
     loopCounter += 1
 
@@ -154,14 +166,33 @@ proc runLoop*(self: BotInstance) {.async.} =
       let fullyRested = currentStamina >= 40
 
       if self.config.settings.autoTreino and needsRest:
+        var envioOk = false
         if self.room != nil and self.room.isJoined:
-          discard await self.room.sendAction("mode", %*{"mode": "exercise"})
+          let inicioEnvio = getMonoTime()
+          envioOk = await self.room.sendAction("mode", %*{"mode": "exercise"})
+          latenciaEnvioMs = (getMonoTime() - inicioEnvio).inMilliseconds.float
           discard await self.room.sendAction("tocity", %*{})
-        # Mini IA deste programa ajusta a verificacao (sem dados: 10s, como antes).
-        await sleepAsync(novaMiniIaBaiak().intervaloVerificacaoDescansoMs(MedidasBaiak()))
+        # Fecha o aprendizado do intervalo anterior com o sinal
+        # real deste ciclo: sala conectada e envio aceito.
+        cicloIa.fecharCiclo(envioOk and self.room != nil and
+                            not self.room.isClosed)
+        if envioOk:
+          sincronizacoesOk = min(5, sincronizacoesOk + 1)
+          errosRecentes = 0
+        else:
+          errosRecentes = min(5, errosRecentes + 1)
+          sincronizacoesOk = 0
+        let medidas = MedidasBaiak(
+          errosRecentes: errosRecentes.float,
+          latenciaEnvioMs: latenciaEnvioMs,
+          sincronizacoesOk: sincronizacoesOk.float,
+          contasAtivas: self.contasAtivas.float)
+        await sleepAsync(cicloIa.ajusteDoCiclo(medidas))
         continue
       elif fullyRested and self.room != nil and self.room.isJoined:
-        discard await self.room.sendAction("mode", %*{"mode": "hunt"})
+        let voltouOk = await self.room.sendAction("mode", %*{"mode": "hunt"})
+        # Descanso terminou: fecha o ciclo com a resposta da sala.
+        cicloIa.fecharCiclo(voltouOk and not self.room.isClosed)
 
       if self.config.settings.autoHunt:
         let targetArea = self.currentHuntId
