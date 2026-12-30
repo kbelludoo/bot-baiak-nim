@@ -60,6 +60,7 @@ proc main() {.async.} =
   var bots: seq[BotInstance] = @[]
   for cfg in activeConfigs:
     let b = newBotInstance(cfg)
+    b.contasAtivas = activeConfigs.len
     bots.add(b)
     asyncCheck b.runLoop()
 

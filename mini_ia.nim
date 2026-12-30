@@ -21,7 +21,7 @@ const
 type
   MedidasBaiak* = object
     errosRecentes*: float  ## erros recentes de sincronizacao
-    latenciaTrpcMs*: float  ## latencia da API tRPC em ms
+    latenciaEnvioMs*: float  ## latencia do envio a sala em ms
     sincronizacoesOk*: float  ## sincronizacoes recentes com sucesso
     contasAtivas*: float  ## contas ativas no processo
   MiniIaBaiak* = object
@@ -44,7 +44,7 @@ proc vetor(m: MedidasBaiak): array[NumMedidas, float] =
   ## Medidas internas normalizadas 0..1 pela referencia de cada uma.
   [
     clamp(m.errosRecentes / 5.0, 0.0, 1.0),
-    clamp(m.latenciaTrpcMs / 2000.0, 0.0, 1.0),
+    clamp(m.latenciaEnvioMs / 2000.0, 0.0, 1.0),
     clamp(m.sincronizacoesOk / 5.0, 0.0, 1.0),
     clamp(m.contasAtivas / 4.0, 0.0, 1.0),
   ]
@@ -74,6 +74,33 @@ proc registrarResultado*(ia: var MiniIaBaiak, m: MedidasBaiak,
                   elif ia.sombra[i] < -0.33: -1
                   else: 0
   ia.gravarLog(m, funcionou)
+
+type
+  CicloAprendizadoBaiak* = object
+    ## Liga o ajuste ao resultado real do ciclo que o usou:
+    ## ajusteDoCiclo guarda as medidas, fecharCiclo aprende com
+    ## o sinal real (sala respondeu no ciclo seguinte) e grava
+    ## no log.
+    ia*: MiniIaBaiak
+    medidas: MedidasBaiak
+    aguardando*: bool
+
+proc novoCicloAprendizadoBaiak*(caminhoLog = "mini_ia.log"):
+    CicloAprendizadoBaiak =
+  result.ia = novaMiniIaBaiak(caminhoLog)
+
+proc ajusteDoCiclo*(c: var CicloAprendizadoBaiak,
+                    m: MedidasBaiak): int =
+  c.medidas = m
+  c.aguardando = true
+  c.ia.intervaloVerificacaoDescansoMs(m)
+
+proc fecharCiclo*(c: var CicloAprendizadoBaiak, funcionou: bool) =
+  ## Sem ciclo aguardando nao aprende nada; falha de escrita do
+  ## log ja e engolida em gravarLog e nunca derruba o programa.
+  if c.aguardando:
+    c.aguardando = false
+    c.ia.registrarResultado(c.medidas, funcionou)
 
 proc empacotarTernario*(pesos: openArray[int]): seq[byte] =
   ## Pesos -1/0/+1 empacotados 5 por byte (base 3, 1,6 bit/peso).

@@ -39,3 +39,7 @@ Este programa tem uma mini IA dentro dele (`mini_ia.nim`), especialista somente 
 `ts=<epoch> entradas=<csv> ajuste=<saida> resultado=bom|ruim pesos=<hex ternário>`.
 Ao abrir, a mini IA relê o log e retoma os pesos da última linha
 válida, sem perder o que coletou; apagar o arquivo zera o aprendizado.
+Aprendizado ligado no loop: o sinal e a sala Colyseus no ciclo
+seguinte ao descanso (conectada e envio aceito = bom, sala caiu ou
+envio falhou = ruim), com erros/sincronizacoes recentes e latencia
+do envio alimentando as entradas.
