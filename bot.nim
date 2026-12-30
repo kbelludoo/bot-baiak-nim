@@ -1,5 +1,6 @@
 import std/[asyncdispatch, json, random, strutils]
 import types, catalog, fingerprint, autoconfig, colyseus, trpc, extras
+import mini_ia
 
 type
   BotInstance* = ref object
@@ -156,7 +157,8 @@ proc runLoop*(self: BotInstance) {.async.} =
         if self.room != nil and self.room.isJoined:
           discard await self.room.sendAction("mode", %*{"mode": "exercise"})
           discard await self.room.sendAction("tocity", %*{})
-        await sleepAsync(10000)
+        # Mini IA deste programa ajusta a verificacao (sem dados: 10s, como antes).
+        await sleepAsync(novaMiniIaBaiak().intervaloVerificacaoDescansoMs(MedidasBaiak()))
         continue
       elif fullyRested and self.room != nil and self.room.isJoined:
         discard await self.room.sendAction("mode", %*{"mode": "hunt"})
